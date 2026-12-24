@@ -1,0 +1,4 @@
+# .env is committed on purpose (see README "Defaults") - do not add it here.
+*.log
+failure-logs.txt
+issue-body.md

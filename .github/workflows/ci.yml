@@ -1,0 +1,23 @@
+name: Validate compose config
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose.yml"
+      - ".env"
+      - ".env.example"
+      - "Makefile"
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: docker compose config (core profile)
+        run: docker compose --profile core config -q
+      - name: docker compose config (legacy profile)
+        run: docker compose --profile legacy config -q
+      - name: docker compose config (all profiles)
+        run: docker compose --profile all config -q

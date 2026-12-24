@@ -1,0 +1,82 @@
+name: Weekly currency check
+
+# Root-cause goal: catch upstream drift (a lab's image or submodule commit
+# changing in a way that breaks startup) on a schedule, rather than finding
+# out mid-training-session. This does NOT auto-merge anything - it opens an
+# issue so a human reviews before the environment is updated.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday 06:00 UTC
+  workflow_dispatch: {}
+
+jobs:
+  update-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Fast-forward submodules to their tracked branch
+        run: git submodule update --remote --merge
+
+      - name: Pull latest pinned-tag images
+        run: docker compose --profile all pull
+
+      - name: Start core profile
+        run: docker compose --profile core up -d --build
+
+      - name: Wait for containers to settle
+        run: sleep 60
+
+      - name: Smoke test
+        id: smoke
+        run: bash scripts/smoke-test.sh
+
+      - name: Collect logs on failure
+        if: failure()
+        run: docker compose --profile core logs --tail=200 > failure-logs.txt
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile core down --volumes
+
+      - name: Check whether submodules actually moved
+        id: diff
+        run: |
+          if ! git diff --quiet -- labs; then
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write issue body
+        if: failure() || steps.diff.outputs.moved == 'true'
+        run: |
+          {
+            echo "## Weekly currency check"
+            echo "Job result: ${{ job.status }}"
+            echo
+            echo "### Submodule movement"
+            git diff --stat -- labs || echo "(none)"
+            echo
+            if [ -f failure-logs.txt ]; then
+              echo "### Last 200 lines of container logs"
+              echo '```'
+              tail -c 60000 failure-logs.txt
+              echo '```'
+            fi
+          } > issue-body.md
+
+      - name: Open an issue for a human to review
+        if: failure() || steps.diff.outputs.moved == 'true'
+        uses: peter-evans/create-issue-from-file@v5
+        with:
+          title: "Weekly currency check: ${{ job.status }}"
+          content-filepath: issue-body.md
+          labels: |
+            automated
+            dependency-check

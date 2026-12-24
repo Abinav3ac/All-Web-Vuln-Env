@@ -1,0 +1,286 @@
+---
+# =============================================================================
+# All-Web-Vuln-Env - core docker-compose.yml
+# =============================================================================
+# Scope: vulnerable apps whose services fit cleanly into one shared compose
+# project - a pre-built image, or app+DB containers with no reverse proxy,
+# service mesh, or dynamically-spawned containers of their own. NodeGoat has
+# no published image, so labs/nodegoat/Dockerfile clones NodeGoat itself at
+# build time, pinned to a known commit (NODEGOAT_REF) - deliberately NOT a
+# git submodule, so this file works from a plain `git clone` with no
+# `--recurse-submodules` / `git submodule update` step required first.
+#
+# The following apps are DELIBERATELY NOT in this file - they ship their own
+# multi-service docker-compose stacks that build images from source, run a
+# reverse proxy / service mesh of their own, or dynamically spin up further
+# containers. Flattening them in here would cause network, volume and port
+# collisions, and would silently drift from upstream. They are wired in as
+# git submodules under labs/ and started independently via `make <name>`:
+#   - OWASP crAPI           (labs/crapi)       - 4+ microservices, Postgres + Mongo
+#   - OWASP PyGoat (v3)     (labs/pygoat)      - app + Traefik + per-lab containers
+#   - OWASP VulnerableApp   (labs/vulnerableapp) - facade + JSP + PHP backends
+#   - DVWS-node             (labs/dvws-node)   - builds from source, Mongo + MySQL
+#
+# All host bindings are pinned to 127.0.0.1 - do not change this to 0.0.0.0
+# unless you understand the exposure. These apps are intentionally insecure
+# and must only run on trusted, isolated hosts/networks (lab VM, CTF range,
+# authorized assessment sandbox). Never bind these ports on an
+# internet-reachable interface.
+#
+# Defaults, both driven by the committed .env file (see README "Defaults" and
+# "Running only the labs you want" for the full explanation):
+#   - `docker compose up --build`, with NO flags, starts every lab in this
+#     file. This works because .env sets COMPOSE_PROFILES=all, which is
+#     active any time you don't override it with --profile or a different
+#     COMPOSE_PROFILES value.
+#   - Every registry-pulled service has pull_policy: always, so a plain
+#     `docker compose up` re-checks the registry for a newer image on that
+#     tag instead of silently reusing whatever's cached locally. Override
+#     per-run with `--pull missing` if you want to work offline from cache.
+#     This doesn't apply to nodegoat, which has no registry image - it's
+#     built from labs/nodegoat; `--build` (already in the command above)
+#     is what keeps that one current, together with `make update-submodules`
+#     to pull in upstream source changes.
+# =============================================================================
+
+# Pinned so the project identity (and therefore volume/network/container
+# naming) is the same regardless of what the checkout directory is named -
+# clone it twice, rename it, whatever: `docker compose` run from either
+# copy resolves to this same project instead of silently creating a second,
+# colliding one (see README "Troubleshooting: container name conflicts").
+name: all-web-vuln-env
+
+networks:
+  vulnenv:
+    name: vulnenv
+    driver: bridge
+
+volumes:
+  mutillidae-db-data:
+  nodegoat-mongo-data:
+  hackazon-db-data:
+  brokencrystals-db-data:
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # OWASP Juice Shop - modern SPA / REST API vulnerabilities (Node.js)
+  # profile: core
+  # ---------------------------------------------------------------------------
+  juice-shop:
+    image: bkimminich/juice-shop:${JUICE_SHOP_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    ports:
+      - "127.0.0.1:3010:3000"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # DVWA - Damn Vulnerable Web Application (PHP; self-contained LAMP image)
+  # profile: core
+  # Setup: open the app once and click "Create / Reset Database".
+  # ---------------------------------------------------------------------------
+  dvwa:
+    image: vulnerables/web-dvwa:${DVWA_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    ports:
+      - "127.0.0.1:8080:80"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # bWAPP - buggy web application (self-contained LAMP image)
+  # profile: core
+  # Setup: open http://127.0.0.1:8081/install.php once to initialize the DB.
+  # Note: raesene/bwapp is unmaintained upstream (archived) - pin the digest
+  # once you've verified a working pull (see README "Pinning" section).
+  # ---------------------------------------------------------------------------
+  bwapp:
+    image: raesene/bwapp:${BWAPP_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    ports:
+      - "127.0.0.1:8081:80"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # OWASP Mutillidae II - LAMP + LDAP vulnerable app (three official images)
+  # profile: core
+  # ---------------------------------------------------------------------------
+  mutillidae-db:
+    image: webpwnized/mutillidae:database
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    environment:
+      MYSQL_ROOT_PASSWORD: mutillidae
+      MYSQL_DATABASE: mutillidae
+    volumes:
+      - mutillidae-db-data:/var/lib/mysql
+    networks: [vulnenv]
+
+  mutillidae-ldap:
+    image: webpwnized/mutillidae:ldap
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    networks: [vulnenv]
+
+  mutillidae:
+    image: webpwnized/mutillidae:www
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    depends_on:
+      - mutillidae-db
+      - mutillidae-ldap
+    environment:
+      MUTILLIDAE_DB_HOST: mutillidae-db
+      MUTILLIDAE_LDAP_HOST: mutillidae-ldap
+    ports:
+      - "127.0.0.1:8082:80"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # OWASP NodeGoat - Node.js + MongoDB; ships an official docker-compose, this
+  # mirrors it rather than building from source.
+  # profile: core
+  # ---------------------------------------------------------------------------
+  nodegoat:
+    build:
+      context: ./labs/nodegoat
+      args:
+        NODEGOAT_REF: ${NODEGOAT_REF:-c5cb68a7084e4ae7dcc60e6a98768720a81841e8}
+    image: all-web-vuln-env/nodegoat:local
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    depends_on:
+      - nodegoat-mongo
+    environment:
+      MONGODB_URI: mongodb://nodegoat-mongo:27017/nodegoat
+    command: >
+      sh -c "until nc -z -w 2 nodegoat-mongo 27017; do sleep 2; done;
+             node artifacts/db-reset.js && npm start"
+    ports:
+      - "127.0.0.1:4000:4000"
+    networks: [vulnenv]
+
+  nodegoat-mongo:
+    image: mongo:4.4
+    pull_policy: always
+    user: mongodb
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    volumes:
+      - nodegoat-mongo-data:/data/db
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # DVNA - Damn Vulnerable NodeJS Application (:sqlite tag = no external DB)
+  # profile: core
+  # ---------------------------------------------------------------------------
+  dvna:
+    image: appsecco/dvna:${DVNA_TAG:-sqlite}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # DVGA - Damn Vulnerable GraphQL Application
+  # profile: core
+  # ---------------------------------------------------------------------------
+  dvga:
+    image: dolevf/dvga:${DVGA_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    environment:
+      WEB_HOST: "0.0.0.0"
+    ports:
+      - "127.0.0.1:5013:5013"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # Broken Crystals - Postgres + NodeJS/NestJS API + React client (nginx)
+  # profile: core
+  # ---------------------------------------------------------------------------
+  brokencrystals-db:
+    image: postgres:12-alpine
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    environment:
+      POSTGRES_DB: bc
+      POSTGRES_USER: bc
+      POSTGRES_PASSWORD: bc
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bc"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - brokencrystals-db-data:/var/lib/postgresql/data
+    networks: [vulnenv]
+
+  brokencrystals-api:
+    image: neuralegion/brokencrystals:${BROKENCRYSTALS_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    depends_on:
+      brokencrystals-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://bc:bc@brokencrystals-db:5432/bc
+    ports:
+      - "127.0.0.1:3001:3000"
+    networks: [vulnenv]
+
+  brokencrystals-client:
+    image: neuralegion/brokencrystals-client:${BROKENCRYSTALS_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["core", "all"]
+    depends_on:
+      - brokencrystals-api
+    ports:
+      - "127.0.0.1:8092:80"
+    networks: [vulnenv]
+
+  # ---------------------------------------------------------------------------
+  # Hackazon - LEGACY / UNMAINTAINED. Last published years ago (old PHP/MySQL
+  # client libraries). Kept out of the default "core" profile - start it
+  # explicitly with `make legacy` and expect to spend time on compatibility
+  # fixes. See README "Known-fragile labs".
+  # profile: legacy
+  # ---------------------------------------------------------------------------
+  hackazon-db:
+    image: mysql:5.6
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["legacy", "all"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: hackazon
+    volumes:
+      - hackazon-db-data:/var/lib/mysql
+    networks: [vulnenv]
+
+  hackazon:
+    image: m4n3dw0lf/hackazon:${HACKAZON_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    profiles: ["legacy", "all"]
+    depends_on:
+      - hackazon-db
+    environment:
+      DB_HOST: hackazon-db
+    ports:
+      - "127.0.0.1:8086:80"
+    networks: [vulnenv]
