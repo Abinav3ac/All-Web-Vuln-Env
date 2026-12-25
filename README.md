@@ -52,9 +52,19 @@ make down             # Stop only the root Compose project
 make ps               # Show root-project containers
 make check            # HTTP liveness checks; labs not started are reported as skipped
 make check-strict     # Fail when any lab endpoint is unavailable
-make update           # Fast-forward upstream checkouts and pull root images
+make update           # Fast-forward upstream checkouts and pull all suite images
 make clean            # Stop all projects and delete their volumes/data
 ```
+
+For a full image refresh after clearing the suite's containers and data:
+
+```sh
+make clean
+docker image prune -a
+make up-all
+```
+
+`docker image prune -a` removes every unused image on the Docker host, including images belonging to other projects. The suite will download its images again, including the large VulnerableApp Ollama image and models.
 
 Each independent upstream stack can also be controlled separately with `make crapi`, `make pygoat`, `make vulnerableapp`, or `make dvws` and the matching `-down` target. These commands still use Docker Compose; they do not install or run the applications directly on the host.
 
@@ -62,7 +72,7 @@ To start one root service, run `make lab LAB=dvwa`. For a stack with dependencie
 
 ## Updates
 
-`make update` runs `git pull --ff-only` inside each of the four upstream checkouts and pulls the images used by all five Compose projects. Review upstream changes before training. NodeGoat is built from the commit in `NODEGOAT_REF` in `.env`; update that SHA deliberately and rebuild with `docker compose build --no-cache nodegoat` when you want to move NodeGoat forward. VulnerableApp's optional Ollama/model services can require substantial disk and download time.
+`make update` runs `git pull --ff-only` inside each of the four upstream checkouts and pulls the images used by all five Compose projects. Review upstream changes before training. NodeGoat is built from the commit in `NODEGOAT_REF` in `.env`; update that SHA deliberately and rebuild with `docker compose build --no-cache nodegoat` when you want to move NodeGoat forward. VulnerableApp's Ollama/model services can require substantial disk and download time; they provide its LLM security exercises.
 
 Pull requests and the weekly GitHub Actions workflow fetch the current upstream Compose projects, validate their integrated configurations, and check root-project liveness. The weekly workflow opens an issue when validation fails; it does not auto-merge changes. Image tags such as `latest` can move; for repeatable training sessions, pin verified image digests in `docker-compose.yml` or use a verified immutable tag.
 
