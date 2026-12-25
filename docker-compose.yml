@@ -1,46 +1,37 @@
 ---
 # =============================================================================
-# All-Web-Vuln-Env - core docker-compose.yml
+# All-Web-Vuln-Env - root Compose project
 # =============================================================================
-# Scope: vulnerable apps whose services fit cleanly into one shared compose
-# project - a pre-built image, or app+DB containers with no reverse proxy,
-# service mesh, or dynamically-spawned containers of their own. NodeGoat has
-# no published image, so labs/nodegoat/Dockerfile clones NodeGoat itself at
-# build time, pinned to a known commit (NODEGOAT_REF) - deliberately NOT a
-# git submodule, so this file works from a plain `git clone` with no
-# `--recurse-submodules` / `git submodule update` step required first.
+# This file defines nine labs whose services fit cleanly in one Compose
+# project. NodeGoat has no published image, so labs/nodegoat/Dockerfile
+# builds it from its pinned upstream commit (NODEGOAT_REF).
 #
-# The following apps are DELIBERATELY NOT in this file - they ship their own
-# multi-service docker-compose stacks that build images from source, run a
-# reverse proxy / service mesh of their own, or dynamically spin up further
-# containers. Flattening them in here would cause network, volume and port
-# collisions, and would silently drift from upstream. They are wired in as
-# git submodules under labs/ and started independently via `make <name>`:
+# Four labs keep their upstream Compose projects because they have their own
+# service orchestration or dependencies. `make up-all` coordinates all five
+# Compose projects without copying those definitions into this file:
 #   - OWASP crAPI           (labs/crapi)       - 4+ microservices, Postgres + Mongo
-#   - OWASP PyGoat (v3)     (labs/pygoat)      - app + Traefik + per-lab containers
-#   - OWASP VulnerableApp   (labs/vulnerableapp) - facade + JSP + PHP backends
+#   - OWASP PyGoat          (labs/pygoat)
+#   - OWASP VulnerableApp   (labs/vulnerableapp) - facade + application backends
 #   - DVWS-node             (labs/dvws-node)   - builds from source, Mongo + MySQL
 #
-# All host bindings are pinned to 127.0.0.1 - do not change this to 0.0.0.0
-# unless you understand the exposure. These apps are intentionally insecure
+# All root-project host bindings are pinned to 127.0.0.1. Integrated upstream
+# port bindings are set in compose-overrides/ or the matching Make target.
+# These apps are intentionally insecure
 # and must only run on trusted, isolated hosts/networks (lab VM, CTF range,
 # authorized assessment sandbox). Never bind these ports on an
 # internet-reachable interface.
 #
-# Defaults, both driven by the committed .env file (see README "Defaults" and
-# "Running only the labs you want" for the full explanation):
-#   - `docker compose up --build`, with NO flags, starts every lab in this
-#     file. This works because .env sets COMPOSE_PROFILES=all, which is
-#     active any time you don't override it with --profile or a different
-#     COMPOSE_PROFILES value.
+# Defaults are driven by the committed .env file:
+#   - `docker compose up --build` starts every service in this root file.
+#     `.env` sets COMPOSE_PROFILES=all. `make up-all` starts the full 13-lab
+#     suite, including the four separate upstream Compose projects.
 #   - Every registry-pulled service has pull_policy: always, so a plain
 #     `docker compose up` re-checks the registry for a newer image on that
 #     tag instead of silently reusing whatever's cached locally. Override
 #     per-run with `--pull missing` if you want to work offline from cache.
-#     This doesn't apply to nodegoat, which has no registry image - it's
-#     built from labs/nodegoat; `--build` (already in the command above)
-#     is what keeps that one current, together with `make update-submodules`
-#     to pull in upstream source changes.
+#     This doesn't apply to NodeGoat, which is built locally from
+#     labs/nodegoat; use `make update` to refresh the upstream Compose
+#     checkouts and root images.
 # =============================================================================
 
 # Pinned so the project identity (and therefore volume/network/container

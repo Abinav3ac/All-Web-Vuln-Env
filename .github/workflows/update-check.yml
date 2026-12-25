@@ -1,9 +1,8 @@
 name: Weekly currency check
 
-# Root-cause goal: catch upstream drift (a lab's image or submodule commit
-# changing in a way that breaks startup) on a schedule, rather than finding
-# out mid-training-session. This does NOT auto-merge anything - it opens an
-# issue so a human reviews before the environment is updated.
+# Fetch current upstream sources and image tags weekly, then validate the
+# Compose configuration and root-project liveness. Failures open an issue;
+# this workflow does not auto-merge or publish upstream changes.
 
 on:
   schedule:
@@ -14,17 +13,36 @@ jobs:
   update-and-verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout (with submodules)
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
 
-      - name: Fast-forward submodules to their tracked branch
-        run: git submodule update --remote --merge
+      - name: Fetch upstream Compose projects
+        run: make init
+
+      - name: Update upstream Compose projects
+        run: |
+          for repo in crapi pygoat vulnerableapp dvws-node; do
+            git -C "labs/$repo" pull --ff-only
+          done
+
+      - name: Validate integrated upstream Compose stacks
+        run: |
+          (cd labs/crapi/deploy/docker && docker compose --compatibility config -q)
+          (cd labs/pygoat && docker compose -f docker-compose.yml -f ../../compose-overrides/pygoat.yml config -q)
+          (cd labs/vulnerableapp && docker compose -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml config -q)
+          (cd labs/dvws-node && EXPRESS_JS_PORT=8087 docker compose -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml config -q)
 
       - name: Pull latest pinned-tag images
         run: docker compose --profile all pull
+
+      - name: Pull upstream stack images
+        run: |
+          (cd labs/crapi/deploy/docker && VERSION=latest docker compose --compatibility pull)
+          (cd labs/pygoat && docker compose -f docker-compose.yml -f ../../compose-overrides/pygoat.yml pull)
+          (cd labs/vulnerableapp && docker compose -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml pull)
+          (cd labs/dvws-node && EXPRESS_JS_PORT=8087 docker compose -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml pull)
 
       - name: Start core profile
         run: docker compose --profile core up -d --build
@@ -44,24 +62,17 @@ jobs:
         if: always()
         run: docker compose --profile core down --volumes
 
-      - name: Check whether submodules actually moved
-        id: diff
-        run: |
-          if ! git diff --quiet -- labs; then
-            echo "moved=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "moved=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Write issue body
-        if: failure() || steps.diff.outputs.moved == 'true'
+        if: failure()
         run: |
           {
             echo "## Weekly currency check"
             echo "Job result: ${{ job.status }}"
             echo
-            echo "### Submodule movement"
-            git diff --stat -- labs || echo "(none)"
+            echo "### Upstream source revisions checked"
+            for repo in crapi pygoat vulnerableapp dvws-node; do
+              echo "- $repo: $(git -C "labs/$repo" rev-parse HEAD)"
+            done
             echo
             if [ -f failure-logs.txt ]; then
               echo "### Last 200 lines of container logs"
@@ -72,7 +83,7 @@ jobs:
           } > issue-body.md
 
       - name: Open an issue for a human to review
-        if: failure() || steps.diff.outputs.moved == 'true'
+        if: failure()
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: "Weekly currency check: ${{ job.status }}"

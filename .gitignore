@@ -2,3 +2,8 @@
 *.log
 failure-logs.txt
 issue-body.md
+# Upstream projects are shallow-cloned by `make init`; they are not vendored.
+/labs/crapi/
+/labs/pygoat/
+/labs/vulnerableapp/
+/labs/dvws-node/

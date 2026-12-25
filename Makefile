@@ -1,51 +1,49 @@
 SHELL := /bin/bash
 COMPOSE := docker compose
+CRAPI_VERSION ?= latest
 
-.PHONY: init reset-env up up-legacy up-all lab down ps logs clean check \
-        crapi crapi-down pygoat pygoat-down vulnerableapp vulnerableapp-down \
-        dvws dvws-down update update-submodules pull
+.PHONY: init reset-env up up-legacy up-all lab down down-all ps logs clean check check-strict pull \
+	crapi crapi-down pygoat pygoat-down vulnerableapp vulnerableapp-down dvws dvws-down update
 
-# -----------------------------------------------------------------------------
-# One-time setup
-# -----------------------------------------------------------------------------
-# NOT required before `docker compose up --build` - the 9-lab core project
-# (NodeGoat included) builds/pulls fully standalone from a plain clone. This
-# only fetches the submodules for the 4 heavy, on-demand labs (crapi,
-# pygoat, vulnerableapp, dvws-node) and is a safety net for a
-# deleted/corrupted .env.
+# Fetch the four upstream projects that maintain their own Compose stacks.
+# Their source is not vendored here, keeping this repository small and making
+# each upstream stack's own updates authoritative.
 init:
-	git submodule update --init --recursive
-	test -f .env || cp .env.example .env
-	@echo "Heavy-lab submodules fetched. Run 'docker compose up --build' (everything) or 'make up' (core labs only)."
+	bash scripts/init-labs.sh
+	@test -f .env || cp .env.example .env
 
 reset-env:
 	cp .env.example .env
-	@echo ".env reset to the project defaults."
 
-# -----------------------------------------------------------------------------
-# Core compose project (profiles: core / legacy / all)
-#
-# Plain `docker compose up --build` (no make, no flags) already starts
-# EVERYTHING in docker-compose.yml, because .env sets COMPOSE_PROFILES=all.
-# These targets are for when you want LESS than everything:
-# -----------------------------------------------------------------------------
-up: ## core labs only (everything except the legacy/unmaintained Hackazon)
+# The default profile is all nine services in the root compose project.
+up:
 	$(COMPOSE) --profile core up -d --build
 
-up-legacy: ## legacy-profile labs only (currently: Hackazon + its DB)
+up-legacy:
 	$(COMPOSE) --profile legacy up -d --build
 
-up-all: ## explicit equivalent of plain `docker compose up --build`
+# Start the complete 13-lab suite. The four independent stacks retain their
+# own Compose files and projects; this target is the single suite entrypoint.
+up-all: init
 	$(COMPOSE) --profile all up -d --build
+	$(MAKE) crapi
+	$(MAKE) pygoat
+	$(MAKE) vulnerableapp
+	$(MAKE) dvws
+	@echo "All lab Compose projects have been started. Run 'make check' for HTTP liveness."
 
-# Start exactly one lab (and whatever it depends on), e.g.:
-#   make lab LAB=dvwa
-#   make lab LAB="mutillidae mutillidae-db mutillidae-ldap"
 lab:
 	@test -n "$(LAB)" || (echo "Usage: make lab LAB=<service[s]>" && exit 1)
 	$(COMPOSE) up -d --build $(LAB)
 
 down:
+	$(COMPOSE) --profile all down
+
+down-all:
+	-$(MAKE) crapi-down
+	-$(MAKE) pygoat-down
+	-$(MAKE) vulnerableapp-down
+	-$(MAKE) dvws-down
 	$(COMPOSE) --profile all down
 
 ps:
@@ -54,59 +52,53 @@ ps:
 logs:
 	$(COMPOSE) --profile all logs -f
 
-clean: ## Stop everything and remove volumes - THIS DELETES ALL LAB DATA
+clean:
 	$(COMPOSE) --profile all down --volumes --remove-orphans
-	-$(MAKE) crapi-down
-	-$(MAKE) pygoat-down
-	-$(MAKE) vulnerableapp-down
-	-$(MAKE) dvws-down
+	@if [ -f labs/crapi/deploy/docker/docker-compose.yml ]; then cd labs/crapi/deploy/docker && $(COMPOSE) --compatibility down --volumes; fi
+	@if [ -f labs/pygoat/docker-compose.yml ]; then cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml down --volumes; fi
+	@if [ -f labs/vulnerableapp/docker-compose.yml ]; then cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml down --volumes; fi
+	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down --volumes; fi
 
 check:
 	bash scripts/smoke-test.sh
 
-# Also fails if a heavy lab (crapi/pygoat/vulnerableapp) you've started
-# separately isn't responding - use this after `make crapi` etc., or in CI.
 check-strict:
 	bash scripts/smoke-test.sh --strict
 
 pull:
 	$(COMPOSE) --profile all pull
 
-# -----------------------------------------------------------------------------
-# Heavy / independent labs (each owns its own compose project and lifecycle)
-# -----------------------------------------------------------------------------
-crapi:
-	cd labs/crapi/deploy/docker && VERSION=latest $(COMPOSE) -f docker-compose.yml --compatibility up -d
+# Heavy / independent upstream Compose projects.
+crapi: init
+	cd labs/crapi/deploy/docker && VERSION="$(CRAPI_VERSION)" $(COMPOSE) --compatibility up -d
 
 crapi-down:
-	cd labs/crapi/deploy/docker && $(COMPOSE) -f docker-compose.yml --compatibility down --volumes
+	@if [ -f labs/crapi/deploy/docker/docker-compose.yml ]; then cd labs/crapi/deploy/docker && $(COMPOSE) --compatibility down; fi
 
-pygoat:
-	cd labs/pygoat && $(COMPOSE) up -d
+pygoat: init
+	cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml up -d
 
 pygoat-down:
-	cd labs/pygoat && $(COMPOSE) down --volumes
+	@if [ -f labs/pygoat/docker-compose.yml ]; then cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml down; fi
 
-vulnerableapp:
-	cd labs/vulnerableapp && $(COMPOSE) pull && $(COMPOSE) up -d
+vulnerableapp: init
+	cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml up -d
 
 vulnerableapp-down:
-	cd labs/vulnerableapp && $(COMPOSE) down --volumes
+	@if [ -f labs/vulnerableapp/docker-compose.yml ]; then cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml down; fi
 
-dvws:
-	cd labs/dvws-node && $(COMPOSE) up -d --build
+dvws: init
+	cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml up -d --build
 
 dvws-down:
-	cd labs/dvws-node && $(COMPOSE) down --volumes
+	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down; fi
 
-# -----------------------------------------------------------------------------
-# Keeping the environment current
-# -----------------------------------------------------------------------------
-# Updates submodules to the latest commit on their tracked branch and re-pulls
-# every pinned image tag. Run this on a schedule (see .github/workflows) or
-# manually before a training session. Always run `make check` afterwards.
-update-submodules:
-	git submodule update --remote --merge
-
-update: update-submodules pull
-	@echo "Submodules fast-forwarded and images re-pulled. Review 'git diff' before committing."
+# Refresh upstream source checkouts and the images referenced by the root file.
+update: init
+	@for repo in crapi pygoat vulnerableapp dvws-node; do git -C "labs/$$repo" pull --ff-only; done
+	$(COMPOSE) --profile all pull
+	cd labs/crapi/deploy/docker && VERSION="$(CRAPI_VERSION)" $(COMPOSE) --compatibility pull
+	cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml pull
+	cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml pull
+	cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml pull
+	@echo "Review upstream changes and run 'make check' before using the refreshed suite."

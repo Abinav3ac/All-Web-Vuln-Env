@@ -4,23 +4,20 @@
 # bound its port, and is serving something. Run after `make up` /
 # `make up-legacy` / any of the per-lab `make <name>` targets.
 #
-# CORE_TARGETS are everything in docker-compose.yml, started by a bare
+# ROOT_TARGETS are everything in docker-compose.yml, started by root Compose
 # `docker compose up --build` - a failure here is a real problem and makes
 # this script (and `make check`) exit non-zero.
 #
-# HEAVY_TARGETS are crAPI / PyGoat / VulnerableApp, which live outside
-# docker-compose.yml and only start via `make crapi` / `make pygoat` /
-# `make vulnerableapp` after `git submodule update --init --recursive`. Not
-# having started them yet is the NORMAL, default state, not a bug - so
-# these are reported for information only and never affect the exit code.
-# Pass --strict to also fail on these, e.g. right after you've started one
-# on purpose and want to confirm it came up.
+# UPSTREAM_TARGETS are crAPI / PyGoat / VulnerableApp / DVWS, which use their
+# own Compose files and start through `make up-all` or individual Make targets.
+# Not having started them yet is normal, so they are reported as skipped by
+# default. Pass --strict after `make up-all` to require all 13 endpoints.
 set -uo pipefail
 
 strict=0
 [[ "${1:-}" == "--strict" ]] && strict=1
 
-declare -A CORE_TARGETS=(
+declare -A ROOT_TARGETS=(
   ["juice-shop"]="http://127.0.0.1:3010/"
   ["dvwa"]="http://127.0.0.1:8080/login.php"
   ["bwapp"]="http://127.0.0.1:8081/install.php"
@@ -32,10 +29,11 @@ declare -A CORE_TARGETS=(
   ["hackazon"]="http://127.0.0.1:8086/"
 )
 
-declare -A HEAVY_TARGETS=(
+declare -A UPSTREAM_TARGETS=(
   ["crapi"]="http://127.0.0.1:8888/"
   ["pygoat"]="http://127.0.0.1:8000/"
-  ["vulnerableapp"]="http://127.0.0.1:80/"
+  ["vulnerableapp"]="http://127.0.0.1:8085/"
+  ["dvws-node"]="http://127.0.0.1:8087/"
 )
 
 check_one() {
@@ -52,9 +50,9 @@ check_one() {
 
 fail=0
 
-echo "-- core labs (docker compose up --build) --"
-for name in "${!CORE_TARGETS[@]}"; do
-  IFS=$'\t' read -r n url code < <(check_one "$name" "${CORE_TARGETS[$name]}")
+echo "-- root Compose labs --"
+for name in "${!ROOT_TARGETS[@]}"; do
+  IFS=$'\t' read -r n url code < <(check_one "$name" "${ROOT_TARGETS[$name]}")
   if [[ "$code" =~ ^(2|3)[0-9]{2}$ ]]; then
     printf "OK    %-16s %-45s [%s]\n" "$n" "$url" "$code"
   else
@@ -64,16 +62,18 @@ for name in "${!CORE_TARGETS[@]}"; do
 done
 
 echo
-echo "-- heavy labs (only if started separately via 'make <name>') --"
-for name in "${!HEAVY_TARGETS[@]}"; do
-  IFS=$'\t' read -r n url code < <(check_one "$name" "${HEAVY_TARGETS[$name]}")
+echo "-- upstream Compose labs (started by 'make up-all') --"
+for name in "${!UPSTREAM_TARGETS[@]}"; do
+  IFS=$'\t' read -r n url code < <(check_one "$name" "${UPSTREAM_TARGETS[$name]}")
   if [[ "$code" =~ ^(2|3)[0-9]{2}$ ]]; then
     printf "OK    %-16s %-45s [%s]\n" "$n" "$url" "$code"
   elif [[ "$strict" -eq 1 ]]; then
     printf "FAIL  %-16s %-45s [%s]\n" "$n" "$url" "$code"
     fail=1
   else
-    printf "SKIP  %-16s %-45s [not started - run 'make %s']\n" "$n" "$url" "$n"
+    target="$name"
+    [[ "$name" == "dvws-node" ]] && target="dvws"
+    printf "SKIP  %-16s %-45s [not started - run 'make %s']\n" "$n" "$url" "$target"
   fi
 done
 

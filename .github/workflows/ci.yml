@@ -4,20 +4,28 @@ on:
   pull_request:
     paths:
       - "docker-compose.yml"
+      - "compose-overrides/**"
       - ".env"
       - ".env.example"
       - "Makefile"
+      - "scripts/**"
 
 jobs:
   config:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - name: Fetch upstream Compose definitions
+        run: make init
       - name: docker compose config (core profile)
         run: docker compose --profile core config -q
       - name: docker compose config (legacy profile)
         run: docker compose --profile legacy config -q
       - name: docker compose config (all profiles)
         run: docker compose --profile all config -q
+      - name: Validate integrated upstream Compose stacks
+        run: |
+          (cd labs/crapi/deploy/docker && docker compose --compatibility config -q)
+          (cd labs/pygoat && docker compose -f docker-compose.yml -f ../../compose-overrides/pygoat.yml config -q)
+          (cd labs/vulnerableapp && docker compose -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml config -q)
+          (cd labs/dvws-node && EXPRESS_JS_PORT=8087 docker compose -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml config -q)

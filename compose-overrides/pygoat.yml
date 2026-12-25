@@ -1,0 +1,10 @@
+# PyGoat's upstream Compose file publishes port 8000 on every interface.
+# Keep it local for this training suite.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+  traefik:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:18080:8080"
