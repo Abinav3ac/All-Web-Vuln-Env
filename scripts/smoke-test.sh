@@ -43,8 +43,18 @@ check_one() {
   # so don't also `|| echo "000"` here: that doubles up into "000000" on
   # every real failure. Only fall back if curl produced no output at all.
   local code
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$url" 2>/dev/null)
+  # Follow redirects so a 301 to a dead TLS endpoint is not reported as a
+  # healthy lab. Keep the final response code, which becomes 000 if a redirect
+  # target cannot be reached (for example, HTTP redirected to HTTPS on a
+  # port that only publishes HTTP).
+  code=$(curl -s -L -o /dev/null -w "%{http_code}" --max-time 10 "$url" 2>/dev/null)
   code="${code:-000}"
+  # Mutillidae's database-offline diagnostic page returns HTTP 200, so check
+  # its body as well as the status to catch a broken DB hostname/network.
+  if [[ "$name" == "mutillidae" ]] && \
+     curl -s -L --max-time 10 "$url" 2>/dev/null | grep -Eqi 'database server at .* appears to be offline'; then
+    code=000
+  fi
   printf "%s\t%s\t%s\t%s\n" "$name" "$url" "$code"
 }
 

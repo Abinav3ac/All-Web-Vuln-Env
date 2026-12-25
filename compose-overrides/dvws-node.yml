@@ -2,5 +2,7 @@
 # Publish it only on loopback at the suite's assigned host port.
 services:
   web:
+    environment:
+      EXPRESS_JS_PORT: "8087"
     ports: !override
       - "127.0.0.1:8087:8087"

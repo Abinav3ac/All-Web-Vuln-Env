@@ -111,7 +111,11 @@ services:
       MYSQL_DATABASE: mutillidae
     volumes:
       - mutillidae-db-data:/var/lib/mysql
-    networks: [vulnenv]
+    networks:
+      vulnenv:
+        aliases:
+          # Mutillidae's bundled DB config uses the hostname `database`.
+          - database
 
   mutillidae-ldap:
     image: webpwnized/mutillidae:ldap
@@ -198,7 +202,7 @@ services:
     networks: [vulnenv]
 
   # ---------------------------------------------------------------------------
-  # Broken Crystals - Postgres + NodeJS/NestJS API + React client (nginx)
+  # Broken Crystals - Postgres + NodeJS/NestJS API + HTTP React proxy (nginx)
   # profile: core
   # ---------------------------------------------------------------------------
   brokencrystals-db:
@@ -231,10 +235,18 @@ services:
       DATABASE_URL: postgres://bc:bc@brokencrystals-db:5432/bc
     ports:
       - "127.0.0.1:3001:3000"
-    networks: [vulnenv]
+    networks:
+      vulnenv:
+        aliases:
+          # The upstream brokencrystals-proxy-http Nginx config resolves the
+          # API as `nodejs`.
+          - nodejs
 
   brokencrystals-client:
-    image: neuralegion/brokencrystals-client:${BROKENCRYSTALS_TAG:-latest}
+    # brokencrystals-client is the HTTPS/certbot image and redirects the
+    # browser to TLS, but this lab publishes plain HTTP on host port 8092.
+    # Use the matching upstream HTTP proxy image for this local setup.
+    image: neuralegion/brokencrystals-proxy-http:${BROKENCRYSTALS_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
     profiles: ["core", "all"]
@@ -245,10 +257,9 @@ services:
     networks: [vulnenv]
 
   # ---------------------------------------------------------------------------
-  # Hackazon - LEGACY / UNMAINTAINED. Last published years ago (old PHP/MySQL
-  # client libraries). Kept out of the default "core" profile - start it
-  # explicitly with `make legacy` and expect to spend time on compatibility
-  # fixes. See README "Known-fragile labs".
+  # Hackazon - LEGACY / UNMAINTAINED. The local image build enables the
+  # missing BCMath extension required by its bundled GWT PHP library. Kept
+  # out of the default "core" profile; start it explicitly with make up-legacy.
   # profile: legacy
   # ---------------------------------------------------------------------------
   hackazon-db:
@@ -264,8 +275,9 @@ services:
     networks: [vulnenv]
 
   hackazon:
-    image: m4n3dw0lf/hackazon:${HACKAZON_TAG:-latest}
-    pull_policy: always
+    build:
+      context: ./labs/hackazon
+    image: all-web-vuln-env/hackazon:local
     restart: unless-stopped
     profiles: ["legacy", "all"]
     depends_on:

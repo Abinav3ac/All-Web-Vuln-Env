@@ -57,7 +57,7 @@ clean:
 	@if [ -f labs/crapi/deploy/docker/docker-compose.yml ]; then cd labs/crapi/deploy/docker && $(COMPOSE) --compatibility down --volumes; fi
 	@if [ -f labs/pygoat/docker-compose.yml ]; then cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml down --volumes; fi
 	@if [ -f labs/vulnerableapp/docker-compose.yml ]; then cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml down --volumes; fi
-	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down --volumes; fi
+	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down --volumes; fi
 
 check:
 	bash scripts/smoke-test.sh
@@ -66,7 +66,7 @@ check-strict:
 	bash scripts/smoke-test.sh --strict
 
 pull:
-	$(COMPOSE) --profile all pull
+	$(COMPOSE) --profile all pull --ignore-buildable
 
 # Heavy / independent upstream Compose projects.
 crapi: init
@@ -88,15 +88,15 @@ vulnerableapp-down:
 	@if [ -f labs/vulnerableapp/docker-compose.yml ]; then cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml down; fi
 
 dvws: init
-	cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml up -d --build
+	cd labs/dvws-node && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml up -d --build
 
 dvws-down:
-	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && EXPRESS_JS_PORT=8087 $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down; fi
+	@if [ -f labs/dvws-node/docker-compose.yml ]; then cd labs/dvws-node && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/dvws-node.yml down; fi
 
 # Refresh upstream source checkouts and the images referenced by the root file.
 update: init
 	@for repo in crapi pygoat vulnerableapp dvws-node; do git -C "labs/$$repo" pull --ff-only; done
-	$(COMPOSE) --profile all pull
+	$(COMPOSE) --profile all pull --ignore-buildable
 	cd labs/crapi/deploy/docker && VERSION="$(CRAPI_VERSION)" $(COMPOSE) --compatibility pull
 	cd labs/pygoat && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/pygoat.yml pull
 	cd labs/vulnerableapp && $(COMPOSE) -f docker-compose.yml -f ../../compose-overrides/vulnerableapp.yml pull
